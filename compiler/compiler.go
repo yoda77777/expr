@@ -29,10 +29,19 @@ func Compile(tree *parser.Tree, config *conf.Config) (program *Program, err erro
 		}
 	}()
 
+	// Pre-size bytecode-related slices to cut growth reallocations during
+	// emitLocation. Typical expressions emit a few dozen opcodes; 32 is a
+	// modest default that eliminates most append growth for small programs
+	// while staying cheap for tiny ones (profile: emitLocation dominated
+	// compile alloc_space).
+	const defaultCodeCap = 32
 	c := &compiler{
 		config:         config,
-		locations:      make([]file.Location, 0),
-		constantsIndex: make(map[any]int),
+		locations:      make([]file.Location, 0, defaultCodeCap),
+		bytecode:       make([]Opcode, 0, defaultCodeCap),
+		arguments:      make([]int, 0, defaultCodeCap),
+		constants:      make([]any, 0, 8),
+		constantsIndex: make(map[any]int, 8),
 		functionsIndex: make(map[string]int),
 		debugInfo:      make(map[string]string),
 	}
