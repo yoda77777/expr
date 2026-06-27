@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/expr-lang/expr/builtin"
@@ -19,12 +20,31 @@ import (
 
 const maxFnArgsBuf = 256
 
+// defaultStackCap is the initial operand stack capacity for pooled VMs.
+// Most expressions need only a few slots; sizing above 2 avoids a second
+// allocation when the stack grows during evaluation of non-trivial programs.
+const defaultStackCap = 8
+
+// vmPool recycles VM instances used by Run so the operand stack (and other
+// reusable buffers) are not allocated on every evaluation. Benchmarks that
+// call vm.Run repeatedly (rather than reusing a single *VM) benefit most.
+var vmPool = sync.Pool{
+	New: func() any {
+		return &VM{
+			Stack: make([]any, 0, defaultStackCap),
+		}
+	},
+}
+
 func Run(program *Program, env any) (any, error) {
 	if program == nil {
 		return nil, fmt.Errorf("program is nil")
 	}
-	vm := VM{}
-	return vm.Run(program, env)
+	vm := vmPool.Get().(*VM)
+	out, err := vm.Run(program, env)
+	// Return the VM to the pool for reuse. Debug VMs are never pooled.
+	vmPool.Put(vm)
+	return out, err
 }
 
 func Debug() *VM {
@@ -70,7 +90,7 @@ func (vm *VM) Run(program *Program, env any) (_ any, err error) {
 	}()
 
 	if vm.Stack == nil {
-		vm.Stack = make([]any, 0, 2)
+		vm.Stack = make([]any, 0, defaultStackCap)
 	} else {
 		clearSlice(vm.Stack)
 		vm.Stack = vm.Stack[0:0]
