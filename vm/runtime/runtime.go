@@ -19,6 +19,49 @@ type fieldCacheKey struct {
 }
 
 func Fetch(from, i any) any {
+	// Fast paths for common dynamic env / collection shapes — avoid reflect.
+	// map[string]any is the default expression environment type.
+	switch data := from.(type) {
+	case map[string]any:
+		// Nil key matches reflect.MapIndex(reflect.Zero(string)) → key "".
+		var key string
+		switch k := i.(type) {
+		case string:
+			key = k
+		case nil:
+			key = ""
+		default:
+			panic(fmt.Sprintf("cannot fetch %v from %T", i, from))
+		}
+		if v, ok := data[key]; ok {
+			return v
+		}
+		return nil
+	case []any:
+		index := ToInt(i)
+		l := len(data)
+		if index < 0 {
+			index = l + index
+		}
+		if index < 0 || index >= l {
+			panic(fmt.Sprintf("index out of range: %v (array length is %v)", index, l))
+		}
+		return data[index]
+	case []int:
+		// String "field" names must use the reflect path for consistent errors.
+		if _, isStr := i.(string); !isStr {
+			index := ToInt(i)
+			l := len(data)
+			if index < 0 {
+				index = l + index
+			}
+			if index < 0 || index >= l {
+				panic(fmt.Sprintf("index out of range: %v (array length is %v)", index, l))
+			}
+			return data[index]
+		}
+	}
+
 	v := reflect.ValueOf(from)
 	if v.Kind() == reflect.Invalid {
 		panic(fmt.Sprintf("cannot fetch %v from %T", i, from))
