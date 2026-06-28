@@ -8,6 +8,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/expr-lang/expr/builtin"
@@ -19,12 +20,32 @@ import (
 
 const maxFnArgsBuf = 256
 
+// vmPool reuses VM instances for the package-level Run helper so callers that
+// do not keep a VM still avoid allocating Stack/Scopes on every evaluation.
+var vmPool = sync.Pool{
+	New: func() any {
+		return &VM{}
+	},
+}
+
 func Run(program *Program, env any) (any, error) {
 	if program == nil {
 		return nil, fmt.Errorf("program is nil")
 	}
-	vm := VM{}
-	return vm.Run(program, env)
+	vm := vmPool.Get().(*VM)
+	out, err := vm.Run(program, env)
+	// Drop large retained buffers before returning to the pool.
+	if cap(vm.Stack) > 256 {
+		vm.Stack = nil
+	}
+	if cap(vm.Scopes) > 64 {
+		vm.Scopes = nil
+	}
+	if len(vm.scopePool) > 64 {
+		vm.scopePool = nil
+	}
+	vmPool.Put(vm)
+	return out, err
 }
 
 func Debug() *VM {
